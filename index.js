@@ -24,21 +24,21 @@
  * - It opens mailboxes read-only and does not mark messages as seen.
  */
 
-'use strict';
+"use strict";
 
 try {
-  require('dotenv').config();
+  require("dotenv").config();
 } catch (_) {
   // dotenv is optional
 }
 
-const express = require('express');
-const crypto = require('crypto');
-const fs = require('fs');
-const path = require('path');
-const { ImapFlow } = require('imapflow');
-const { simpleParser } = require('mailparser');
-const Database = require('better-sqlite3');
+const express = require("express");
+const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
+const { ImapFlow } = require("imapflow");
+const { simpleParser } = require("mailparser");
+const Database = require("better-sqlite3");
 
 // -----------------------------
 // Utility helpers
@@ -53,15 +53,19 @@ function sleep(ms) {
 }
 
 function toBool(value, defaultValue = false) {
-  if (value === undefined || value === null || value === '') return defaultValue;
+  if (value === undefined || value === null || value === "")
+    return defaultValue;
   const normalized = String(value).trim().toLowerCase();
-  if (['true', '1', 'yes', 'y', 'on'].includes(normalized)) return true;
-  if (['false', '0', 'no', 'n', 'off'].includes(normalized)) return false;
+  if (["true", "1", "yes", "y", "on"].includes(normalized)) return true;
+  if (["false", "0", "no", "n", "off"].includes(normalized)) return false;
   throw new Error(`Invalid boolean value: ${value}`);
 }
 
 function toInt(value, defaultValue, min = undefined, max = undefined) {
-  const finalValue = value === undefined || value === null || value === '' ? defaultValue : Number(value);
+  const finalValue =
+    value === undefined || value === null || value === ""
+      ? defaultValue
+      : Number(value);
   if (!Number.isInteger(finalValue)) {
     throw new Error(`Invalid integer value: ${value}`);
   }
@@ -77,16 +81,16 @@ function toInt(value, defaultValue, min = undefined, max = undefined) {
 function isHttpsUrl(url) {
   try {
     const u = new URL(url);
-    return u.protocol === 'https:' || u.protocol === 'http:';
+    return u.protocol === "https:" || u.protocol === "http:";
   } catch (_) {
     return false;
   }
 }
 
 function maskSecret(value) {
-  if (!value) return '';
+  if (!value) return "";
   const str = String(value);
-  if (str.length <= 6) return '***';
+  if (str.length <= 6) return "***";
   return `${str.slice(0, 2)}***${str.slice(-2)}`;
 }
 
@@ -106,22 +110,22 @@ function jitteredDelay(baseMs, attempt, maxMs = 60000) {
 
 function stableSortAccounts(accounts) {
   return [...accounts].sort((a, b) => {
-    const aKey = String(a.account_id || a.email || '');
-    const bKey = String(b.account_id || b.email || '');
+    const aKey = String(a.account_id || a.email || "");
+    const bKey = String(b.account_id || b.email || "");
     return aKey.localeCompare(bKey);
   });
 }
 
 function checksumBuffer(buffer) {
-  return crypto.createHash('sha256').update(buffer).digest('hex');
+  return crypto.createHash("sha256").update(buffer).digest("hex");
 }
 
 function hmacHex(secret, body) {
-  return crypto.createHmac('sha256', secret).update(body).digest('hex');
+  return crypto.createHmac("sha256", secret).update(body).digest("hex");
 }
 
 function serializeError(error) {
-  if (!error) return { message: 'Unknown error' };
+  if (!error) return { message: "Unknown error" };
   return {
     name: error.name,
     message: error.message,
@@ -134,8 +138,8 @@ function serializeError(error) {
 function normalizeEmailAddresses(addressObj) {
   if (!addressObj || !Array.isArray(addressObj.value)) return [];
   return addressObj.value.map((entry) => ({
-    name: entry.name || '',
-    address: entry.address || '',
+    name: entry.name || "",
+    address: entry.address || "",
   }));
 }
 
@@ -156,7 +160,7 @@ function createLogger(levelName) {
       message,
     };
     if (meta !== undefined) payload.meta = meta;
-    if (level === 'error') {
+    if (level === "error") {
       console.error(JSON.stringify(payload));
     } else {
       console.log(JSON.stringify(payload));
@@ -164,10 +168,10 @@ function createLogger(levelName) {
   }
 
   return {
-    debug: (message, meta) => log('debug', message, meta),
-    info: (message, meta) => log('info', message, meta),
-    warn: (message, meta) => log('warn', message, meta),
-    error: (message, meta) => log('error', message, meta),
+    debug: (message, meta) => log("debug", message, meta),
+    info: (message, meta) => log("info", message, meta),
+    warn: (message, meta) => log("warn", message, meta),
+    error: (message, meta) => log("error", message, meta),
   };
 }
 
@@ -178,82 +182,132 @@ function createLogger(levelName) {
 function loadConfig() {
   const config = {
     APP_PORT: toInt(process.env.APP_PORT, 3000, 1, 65535),
-    LOG_LEVEL: process.env.LOG_LEVEL || 'info',
+    LOG_LEVEL: process.env.LOG_LEVEL || "info",
 
     USE_DB_INSTEAD_OF_ENV_FOR_EMAIL_CONNECTIONS: toBool(
       process.env.USE_DB_INSTEAD_OF_ENV_FOR_EMAIL_CONNECTIONS,
-      false
+      false,
     ),
 
-    CONNECT_ALL_IAMP_ACCOUNTS: toBool(process.env.CONNECT_ALL_IAMP_ACCOUNTS, true),
+    CONNECT_ALL_IAMP_ACCOUNTS: toBool(
+      process.env.CONNECT_ALL_IAMP_ACCOUNTS,
+      true,
+    ),
 
     IF_CONNECT_ALL_DISABLE_NUMBER_OF_CONNECTIONS_FOR_IMAP: toInt(
       process.env.IF_CONNECT_ALL_DISABLE_NUMBER_OF_CONNECTIONS_FOR_IMAP,
       100,
-      1
+      1,
     ),
 
-    IMAP_ACCOUNTS_JSON: process.env.IMAP_ACCOUNTS_JSON || '[]',
-    SQLITE_DB_PATH: process.env.SQLITE_DB_PATH || path.join(process.cwd(), 'data', 'app.db'),
+    IMAP_ACCOUNTS_JSON: process.env.IMAP_ACCOUNTS_JSON || "[]",
+    SQLITE_DB_PATH:
+      process.env.SQLITE_DB_PATH || path.join(process.cwd(), "data", "app.db"),
     DB_POLL_INTERVAL_MS: toInt(process.env.DB_POLL_INTERVAL_MS, 30000, 5000),
 
     MAX_PARSE_CONCURRENCY: toInt(process.env.MAX_PARSE_CONCURRENCY, 10, 1),
-    MAX_DELIVERY_CONCURRENCY: toInt(process.env.MAX_DELIVERY_CONCURRENCY, 20, 1),
+    MAX_DELIVERY_CONCURRENCY: toInt(
+      process.env.MAX_DELIVERY_CONCURRENCY,
+      20,
+      1,
+    ),
     WEBHOOK_TIMEOUT_MS: toInt(process.env.WEBHOOK_TIMEOUT_MS, 10000, 1000),
     WEBHOOK_MAX_RETRIES: toInt(process.env.WEBHOOK_MAX_RETRIES, 5, 0),
     WEBHOOK_RETRY_BASE_MS: toInt(process.env.WEBHOOK_RETRY_BASE_MS, 1000, 100),
-    GLOBAL_FAILURE_WEBHOOK_URL: process.env.GLOBAL_FAILURE_WEBHOOK_URL || '',
+    GLOBAL_FAILURE_WEBHOOK_URL: process.env.GLOBAL_FAILURE_WEBHOOK_URL || "",
 
-    ACCOUNT_CONNECT_BATCH_SIZE: toInt(process.env.ACCOUNT_CONNECT_BATCH_SIZE, 25, 1),
-    MAX_CONCURRENT_RECONNECTS: toInt(process.env.MAX_CONCURRENT_RECONNECTS, 20, 1),
+    ACCOUNT_CONNECT_BATCH_SIZE: toInt(
+      process.env.ACCOUNT_CONNECT_BATCH_SIZE,
+      25,
+      1,
+    ),
+    MAX_CONCURRENT_RECONNECTS: toInt(
+      process.env.MAX_CONCURRENT_RECONNECTS,
+      20,
+      1,
+    ),
     MAX_MESSAGE_SIZE_MB: toInt(process.env.MAX_MESSAGE_SIZE_MB, 20, 1),
-    INTERNAL_QUEUE_MAX_SIZE: toInt(process.env.INTERNAL_QUEUE_MAX_SIZE, 5000, 1),
+    INTERNAL_QUEUE_MAX_SIZE: toInt(
+      process.env.INTERNAL_QUEUE_MAX_SIZE,
+      5000,
+      1,
+    ),
 
-    WEBHOOK_SIGNING_SECRET: process.env.WEBHOOK_SIGNING_SECRET || '',
-    HEALTH_AUTH_TOKEN: process.env.HEALTH_AUTH_TOKEN || '',
+    WEBHOOK_SIGNING_SECRET: process.env.WEBHOOK_SIGNING_SECRET || "",
+    HEALTH_AUTH_TOKEN: process.env.HEALTH_AUTH_TOKEN || "",
   };
 
-  if (!config.CONNECT_ALL_IAMP_ACCOUNTS && !config.IF_CONNECT_ALL_DISABLE_NUMBER_OF_CONNECTIONS_FOR_IMAP) {
-    throw new Error('IF_CONNECT_ALL_DISABLE_NUMBER_OF_CONNECTIONS_FOR_IMAP is required when CONNECT_ALL_IAMP_ACCOUNTS=false');
+  if (
+    !config.CONNECT_ALL_IAMP_ACCOUNTS &&
+    !config.IF_CONNECT_ALL_DISABLE_NUMBER_OF_CONNECTIONS_FOR_IMAP
+  ) {
+    throw new Error(
+      "IF_CONNECT_ALL_DISABLE_NUMBER_OF_CONNECTIONS_FOR_IMAP is required when CONNECT_ALL_IAMP_ACCOUNTS=false",
+    );
   }
 
-  if (config.GLOBAL_FAILURE_WEBHOOK_URL && !isHttpsUrl(config.GLOBAL_FAILURE_WEBHOOK_URL)) {
-    throw new Error('GLOBAL_FAILURE_WEBHOOK_URL must be a valid URL');
+  if (
+    config.GLOBAL_FAILURE_WEBHOOK_URL &&
+    !isHttpsUrl(config.GLOBAL_FAILURE_WEBHOOK_URL)
+  ) {
+    throw new Error("GLOBAL_FAILURE_WEBHOOK_URL must be a valid URL");
   }
 
   return config;
 }
 
 function normalizeAccount(input) {
-  if (!input || typeof input !== 'object') {
-    throw new Error('Account must be an object');
+  if (!input || typeof input !== "object") {
+    throw new Error("Account must be an object");
   }
 
   const normalized = {
-    account_id: String(input.account_id || '').trim(),
-    email: String(input.email || '').trim(),
-    password: String(input.password || '').trim(),
-    host: String(input.host || '').trim(),
+    account_id: String(input.account_id || "").trim(),
+    email: String(input.email || "").trim(),
+    password: String(input.password || "").trim(),
+    host: String(input.host || "").trim(),
     port: Number(input.port),
-    secure: typeof input.secure === 'boolean' ? input.secure : toBool(input.secure, true),
-    webhook_to_send_data: String(input.webhook_to_send_data || '').trim(),
-    failure_webhook_url: String(input.failure_webhook_url || '').trim(),
-    mailbox: String(input.mailbox || 'INBOX').trim() || 'INBOX',
-    is_active: typeof input.is_active === 'boolean' ? input.is_active : toBool(input.is_active, true),
+    secure:
+      typeof input.secure === "boolean"
+        ? input.secure
+        : toBool(input.secure, true),
+    webhook_to_send_data: String(input.webhook_to_send_data || "").trim(),
+    failure_webhook_url: String(input.failure_webhook_url || "").trim(),
+    mailbox: String(input.mailbox || "INBOX").trim() || "INBOX",
+    is_active:
+      typeof input.is_active === "boolean"
+        ? input.is_active
+        : toBool(input.is_active, true),
     created_at: String(input.created_at || nowIso()),
     updated_at: String(input.updated_at || nowIso()),
   };
 
-  if (!normalized.account_id) throw new Error('account_id is required');
-  if (!normalized.email || !normalized.email.includes('@')) throw new Error(`Invalid email for account ${normalized.account_id}`);
-  if (!normalized.password) throw new Error(`password is required for account ${normalized.account_id}`);
-  if (!normalized.host) throw new Error(`host is required for account ${normalized.account_id}`);
-  if (!Number.isInteger(normalized.port) || normalized.port <= 0) throw new Error(`Invalid port for account ${normalized.account_id}`);
-  if (!normalized.webhook_to_send_data || !isHttpsUrl(normalized.webhook_to_send_data)) {
-    throw new Error(`Invalid webhook_to_send_data for account ${normalized.account_id}`);
+  if (!normalized.account_id) throw new Error("account_id is required");
+  if (!normalized.email || !normalized.email.includes("@"))
+    throw new Error(`Invalid email for account ${normalized.account_id}`);
+  if (!normalized.password)
+    throw new Error(
+      `password is required for account ${normalized.account_id}`,
+    );
+  if (!normalized.host)
+    throw new Error(`host is required for account ${normalized.account_id}`);
+  if (!Number.isInteger(normalized.port) || normalized.port <= 0)
+    throw new Error(`Invalid port for account ${normalized.account_id}`);
+  if (
+    !normalized.webhook_to_send_data ||
+    !isHttpsUrl(normalized.webhook_to_send_data)
+  ) {
+    throw new Error(
+      `Invalid webhook_to_send_data for account ${normalized.account_id}`,
+    );
   }
-  if (normalized.failure_webhook_url && !isHttpsUrl(normalized.failure_webhook_url)) {
-    throw new Error(`Invalid failure_webhook_url for account ${normalized.account_id}`);
+  if (
+    normalized.failure_webhook_url &&
+    !isHttpsUrl(normalized.failure_webhook_url)
+  ) {
+    throw new Error(
+      `Invalid failure_webhook_url for account ${normalized.account_id}`,
+    );
   }
 
   return normalized;
@@ -263,7 +317,8 @@ function ensureUniqueAccounts(accounts) {
   const ids = new Set();
   const emails = new Set();
   for (const acc of accounts) {
-    if (ids.has(acc.account_id)) throw new Error(`Duplicate account_id: ${acc.account_id}`);
+    if (ids.has(acc.account_id))
+      throw new Error(`Duplicate account_id: ${acc.account_id}`);
     if (emails.has(acc.email)) throw new Error(`Duplicate email: ${acc.email}`);
     ids.add(acc.account_id);
     emails.add(acc.email);
@@ -273,7 +328,10 @@ function ensureUniqueAccounts(accounts) {
 function selectAccounts(accounts, config) {
   const active = stableSortAccounts(accounts.filter((a) => a.is_active));
   if (config.CONNECT_ALL_IAMP_ACCOUNTS) return active;
-  return active.slice(0, config.IF_CONNECT_ALL_DISABLE_NUMBER_OF_CONNECTIONS_FOR_IMAP);
+  return active.slice(
+    0,
+    config.IF_CONNECT_ALL_DISABLE_NUMBER_OF_CONNECTIONS_FOR_IMAP,
+  );
 }
 
 // -----------------------------
@@ -288,8 +346,8 @@ function ensureDirForFile(filePath) {
 function initDb(dbPath) {
   ensureDirForFile(dbPath);
   const db = new Database(dbPath);
-  db.pragma('journal_mode = WAL');
-  db.pragma('synchronous = NORMAL');
+  db.pragma("journal_mode = WAL");
+  db.pragma("synchronous = NORMAL");
 
   db.exec(`
     CREATE TABLE IF NOT EXISTS imap_accounts (
@@ -346,7 +404,7 @@ class EnvAccountSource {
   loadAccounts() {
     const parsed = safeJsonParse(this.config.IMAP_ACCOUNTS_JSON, null);
     if (!Array.isArray(parsed)) {
-      throw new Error('IMAP_ACCOUNTS_JSON must be a JSON array');
+      throw new Error("IMAP_ACCOUNTS_JSON must be a JSON array");
     }
     const accounts = parsed.map(normalizeAccount);
     ensureUniqueAccounts(accounts);
@@ -362,7 +420,9 @@ class SqliteAccountSource {
   }
 
   loadAccounts() {
-    const rows = this.db.prepare(`
+    const rows = this.db
+      .prepare(
+        `
       SELECT
         account_id,
         email,
@@ -377,13 +437,17 @@ class SqliteAccountSource {
         created_at,
         updated_at
       FROM imap_accounts
-    `).all();
+    `,
+      )
+      .all();
 
-    const accounts = rows.map((row) => normalizeAccount({
-      ...row,
-      secure: !!row.secure,
-      is_active: !!row.is_active,
-    }));
+    const accounts = rows.map((row) =>
+      normalizeAccount({
+        ...row,
+        secure: !!row.secure,
+        is_active: !!row.is_active,
+      }),
+    );
 
     ensureUniqueAccounts(accounts);
     return accounts;
@@ -399,7 +463,9 @@ class SqliteAccountSource {
 class DedupeStore {
   constructor(db) {
     this.db = db;
-    this.hasStmt = db.prepare(`SELECT 1 FROM processed_messages WHERE dedupe_key = ? LIMIT 1`);
+    this.hasStmt = db.prepare(
+      `SELECT 1 FROM processed_messages WHERE dedupe_key = ? LIMIT 1`,
+    );
     this.insertStmt = db.prepare(`
       INSERT OR IGNORE INTO processed_messages (dedupe_key, account_id, uid, uidvalidity, processed_at)
       VALUES (?, ?, ?, ?, ?)
@@ -445,7 +511,7 @@ class FailureStore {
       record.error_message,
       record.first_attempt_at,
       record.final_attempt_at,
-      nowIso()
+      nowIso(),
     );
   }
 }
@@ -495,13 +561,20 @@ class AsyncQueue {
 
   async waitForIdle(timeoutMs = 30000) {
     const start = Date.now();
-    while ((this.queue.length > 0 || this.running > 0) && Date.now() - start < timeoutMs) {
+    while (
+      (this.queue.length > 0 || this.running > 0) &&
+      Date.now() - start < timeoutMs
+    ) {
       await sleep(100);
     }
   }
 
   #drain() {
-    while (!this.closed && this.running < this.concurrency && this.queue.length > 0) {
+    while (
+      !this.closed &&
+      this.running < this.concurrency &&
+      this.queue.length > 0
+    ) {
       const item = this.queue.shift();
       this.running += 1;
       Promise.resolve()
@@ -539,27 +612,33 @@ class WebhookClient {
 
   async postJson(url, payload, headers = {}) {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), this.config.WEBHOOK_TIMEOUT_MS);
+    const timeout = setTimeout(
+      () => controller.abort(),
+      this.config.WEBHOOK_TIMEOUT_MS,
+    );
 
     const body = JSON.stringify(payload);
     const finalHeaders = {
-      'content-type': 'application/json',
+      "content-type": "application/json",
       ...headers,
     };
 
     if (this.config.WEBHOOK_SIGNING_SECRET) {
-      finalHeaders['x-webhook-signature-sha256'] = hmacHex(this.config.WEBHOOK_SIGNING_SECRET, body);
+      finalHeaders["x-webhook-signature-sha256"] = hmacHex(
+        this.config.WEBHOOK_SIGNING_SECRET,
+        body,
+      );
     }
 
     try {
       const res = await fetch(url, {
-        method: 'POST',
+        method: "POST",
         headers: finalHeaders,
         body,
         signal: controller.signal,
       });
 
-      const text = await res.text().catch(() => '');
+      const text = await res.text().catch(() => "");
       return {
         ok: res.ok,
         status: res.status,
@@ -580,11 +659,15 @@ class WebhookClient {
     const firstAttemptAt = nowIso();
     let lastError = null;
 
-    for (let attempt = 1; attempt <= this.config.WEBHOOK_MAX_RETRIES + 1; attempt += 1) {
+    for (
+      let attempt = 1;
+      attempt <= this.config.WEBHOOK_MAX_RETRIES + 1;
+      attempt += 1
+    ) {
       try {
         const response = await this.postJson(url, payload, {
-          'Idempotency-Key': idempotencyKey,
-          'X-Account-Id': accountId,
+          "Idempotency-Key": idempotencyKey,
+          "X-Account-Id": accountId,
         });
 
         if (response.ok) {
@@ -597,12 +680,17 @@ class WebhookClient {
           };
         }
 
-        const err = new Error(`Webhook responded with status ${response.status}`);
+        const err = new Error(
+          `Webhook responded with status ${response.status}`,
+        );
         err.status = response.status;
         err.responseText = response.text;
         lastError = err;
 
-        if (!this.isRetryableStatus(response.status) || attempt > this.config.WEBHOOK_MAX_RETRIES) {
+        if (
+          !this.isRetryableStatus(response.status) ||
+          attempt > this.config.WEBHOOK_MAX_RETRIES
+        ) {
           break;
         }
       } catch (error) {
@@ -613,7 +701,7 @@ class WebhookClient {
       }
 
       const waitMs = jitteredDelay(this.config.WEBHOOK_RETRY_BASE_MS, attempt);
-      this.logger.warn('Retrying webhook delivery', {
+      this.logger.warn("Retrying webhook delivery", {
         accountId,
         url,
         attempt,
@@ -640,11 +728,13 @@ class WebhookClient {
 async function buildPayload({ account, source, parsed }) {
   const attachments = Array.isArray(parsed.attachments)
     ? parsed.attachments.map((att) => ({
-        filename: att.filename || '',
-        contentType: att.contentType || '',
+        filename: att.filename || "",
+        contentType: att.contentType || "",
         size: att.size || 0,
         contentId: att.contentId || null,
-        checksum: Buffer.isBuffer(att.content) ? checksumBuffer(att.content) : null,
+        checksum: Buffer.isBuffer(att.content)
+          ? checksumBuffer(att.content)
+          : null,
       }))
     : [];
 
@@ -656,23 +746,28 @@ async function buildPayload({ account, source, parsed }) {
       mailbox: account.mailbox,
     },
     message: {
-      messageId: parsed.messageId || source.messageId || '',
-      subject: parsed.subject || source.envelope?.subject || '',
+      messageId: parsed.messageId || source.messageId || "",
+      subject: parsed.subject || source.envelope?.subject || "",
       date: parsed.date ? new Date(parsed.date).toISOString() : null,
       from: normalizeEmailAddresses(parsed.from),
       to: normalizeEmailAddresses(parsed.to),
       cc: normalizeEmailAddresses(parsed.cc),
       bcc: normalizeEmailAddresses(parsed.bcc),
       replyTo: normalizeEmailAddresses(parsed.replyTo),
-      text: parsed.text || '',
-      html: typeof parsed.html === 'string' ? parsed.html : '',
+      text: parsed.text || "",
+      html: typeof parsed.html === "string" ? parsed.html : "",
       headers: Object.fromEntries(
-        Array.from(parsed.headers?.entries?.() || []).map(([k, v]) => [k, String(v)])
+        Array.from(parsed.headers?.entries?.() || []).map(([k, v]) => [
+          k,
+          String(v),
+        ]),
       ),
       attachments,
       uid: source.uid,
       uidvalidity: source.uidvalidity,
-      internalDate: source.internalDate ? new Date(source.internalDate).toISOString() : null,
+      internalDate: source.internalDate
+        ? new Date(source.internalDate).toISOString()
+        : null,
       size: source.size || null,
       flags: Array.isArray(source.flags) ? source.flags : [],
     },
@@ -692,9 +787,15 @@ class FailureRouter {
     this.logger = logger;
   }
 
-  async handleFailure({ account, dedupeKey, originalPayload, deliveryResult, targetWebhook }) {
+  async handleFailure({
+    account,
+    dedupeKey,
+    originalPayload,
+    deliveryResult,
+    targetWebhook,
+  }) {
     const failurePayload = {
-      type: 'delivery_failure',
+      type: "delivery_failure",
       account: {
         account_id: account.account_id,
         email: account.email,
@@ -717,22 +818,30 @@ class FailureRouter {
       final_attempt_at: deliveryResult.finalAttemptAt,
     });
 
-    const failureWebhook = account.failure_webhook_url || this.config.GLOBAL_FAILURE_WEBHOOK_URL;
+    const failureWebhook =
+      account.failure_webhook_url || this.config.GLOBAL_FAILURE_WEBHOOK_URL;
     if (!failureWebhook) {
-      this.logger.error('No failure webhook configured, recorded as dead-letter only', {
-        accountId: account.account_id,
-        dedupeKey,
-        targetWebhook,
-      });
+      this.logger.error(
+        "No failure webhook configured, recorded as dead-letter only",
+        {
+          accountId: account.account_id,
+          dedupeKey,
+          targetWebhook,
+        },
+      );
       return;
     }
 
     try {
-      const result = await this.webhookClient.postJson(failureWebhook, failurePayload, {
-        'X-Failure-Event': 'true',
-      });
+      const result = await this.webhookClient.postJson(
+        failureWebhook,
+        failurePayload,
+        {
+          "X-Failure-Event": "true",
+        },
+      );
       if (!result.ok) {
-        this.logger.error('Failure webhook responded with non-OK status', {
+        this.logger.error("Failure webhook responded with non-OK status", {
           accountId: account.account_id,
           failureWebhook,
           status: result.status,
@@ -740,7 +849,7 @@ class FailureRouter {
         });
       }
     } catch (error) {
-      this.logger.error('Error sending failure payload', {
+      this.logger.error("Error sending failure payload", {
         accountId: account.account_id,
         failureWebhook,
         error: serializeError(error),
@@ -808,7 +917,7 @@ class AccountWorker {
     this.running = false;
     this.stopped = false;
     this.reconnectAttempt = 0;
-    this.state = 'INIT';
+    this.state = "INIT";
     this.uidvalidity = null;
     this.lastSuccessfulConnectAt = null;
     this.lastMailboxEventAt = null;
@@ -846,7 +955,7 @@ class AccountWorker {
   async stop() {
     this.running = false;
     this.stopped = true;
-    this.state = 'STOPPED';
+    this.state = "STOPPED";
 
     try {
       if (this.client) {
@@ -871,10 +980,14 @@ class AccountWorker {
       } catch (error) {
         this.consecutiveConnectFailures += 1;
         this.reconnectAttempt += 1;
-        this.state = 'RECONNECT_WAIT';
+        this.state = "RECONNECT_WAIT";
 
-        const delayMs = jitteredDelay(this.config.WEBHOOK_RETRY_BASE_MS, this.reconnectAttempt, 120000);
-        this.logger.error('IMAP worker loop failed, will reconnect', {
+        const delayMs = jitteredDelay(
+          this.config.WEBHOOK_RETRY_BASE_MS,
+          this.reconnectAttempt,
+          120000,
+        );
+        this.logger.error("IMAP worker loop failed, will reconnect", {
           accountId: this.account.account_id,
           email: this.account.email,
           reconnectAttempt: this.reconnectAttempt,
@@ -888,7 +1001,7 @@ class AccountWorker {
   }
 
   async #connectAndListen() {
-    this.state = 'CONNECTING';
+    this.state = "CONNECTING";
 
     this.client = new ImapFlow({
       host: this.account.host,
@@ -901,8 +1014,8 @@ class AccountWorker {
       logger: false,
     });
 
-    this.client.on('error', (error) => {
-      this.logger.error('IMAP client error', {
+    this.client.on("error", (error) => {
+      this.logger.error("IMAP client error", {
         accountId: this.account.account_id,
         email: this.account.email,
         error: serializeError(error),
@@ -911,14 +1024,16 @@ class AccountWorker {
 
     await this.client.connect();
 
-    const mailboxLock = await this.client.getMailboxLock(this.account.mailbox, { readOnly: true });
+    const mailboxLock = await this.client.getMailboxLock(this.account.mailbox, {
+      readOnly: true,
+    });
     try {
       this.uidvalidity = this.client.mailbox.uidValidity;
-      this.state = 'READY';
+      this.state = "READY";
       this.lastSuccessfulConnectAt = nowIso();
       this.metrics.connectedWorkers += 1;
 
-      this.logger.info('IMAP worker connected', {
+      this.logger.info("IMAP worker connected", {
         accountId: this.account.account_id,
         email: this.account.email,
         host: this.account.host,
@@ -928,18 +1043,22 @@ class AccountWorker {
         mailbox: this.account.mailbox,
       });
 
-      const existing = await this.client.status(this.account.mailbox, { messages: true, uidNext: true, unseen: true });
-      this.logger.debug('Initial mailbox status', {
+      const existing = await this.client.status(this.account.mailbox, {
+        messages: true,
+        uidNext: true,
+        unseen: true,
+      });
+      this.logger.debug("Initial mailbox status", {
         accountId: this.account.account_id,
         status: existing,
       });
 
-      this.client.on('exists', async (info) => {
+      this.client.on("exists", async (info) => {
         try {
           this.lastMailboxEventAt = nowIso();
           await this.#handleExistsEvent(info);
         } catch (error) {
-          this.logger.error('Error handling exists event', {
+          this.logger.error("Error handling exists event", {
             accountId: this.account.account_id,
             error: serializeError(error),
           });
@@ -950,7 +1069,10 @@ class AccountWorker {
         await this.client.idle();
       }
     } finally {
-      this.metrics.connectedWorkers = Math.max(0, this.metrics.connectedWorkers - 1);
+      this.metrics.connectedWorkers = Math.max(
+        0,
+        this.metrics.connectedWorkers - 1,
+      );
       mailboxLock.release();
       try {
         await this.client.logout().catch(() => {});
@@ -962,38 +1084,47 @@ class AccountWorker {
   }
 
   async #handleExistsEvent() {
-    const lock = await this.client.getMailboxLock(this.account.mailbox, { readOnly: true });
+    const lock = await this.client.getMailboxLock(this.account.mailbox, {
+      readOnly: true,
+    });
     try {
       const uidRangeEnd = this.client.mailbox.exists || 0;
       if (!uidRangeEnd) return;
 
-      for await (const message of this.client.fetch(`${Math.max(1, uidRangeEnd - 10)}:*`, {
-        uid: true,
-        envelope: true,
-        internalDate: true,
-        size: true,
-        flags: true,
-        source: true,
-      }, { uid: false })) {
+      for await (const message of this.client.fetch(
+        `${Math.max(1, uidRangeEnd - 10)}:*`,
+        {
+          uid: true,
+          envelope: true,
+          internalDate: true,
+          size: true,
+          flags: true,
+          source: true,
+        },
+        { uid: false },
+      )) {
         const uid = message.uid;
         const uidvalidity = this.uidvalidity || this.client.mailbox.uidValidity;
         const dedupeKey = `${this.account.account_id}:${uidvalidity}:${uid}`;
         if (this.dedupeStore.has(dedupeKey)) continue;
 
-        await this.parseQueue.push(async () => {
-          await this.#processMessage({
+        await this.parseQueue.push(
+          async () => {
+            await this.#processMessage({
+              uid,
+              uidvalidity,
+              source: message.source,
+              envelope: message.envelope,
+              internalDate: message.internalDate,
+              size: message.size,
+              flags: Array.isArray(message.flags) ? message.flags : [],
+            });
+          },
+          {
+            accountId: this.account.account_id,
             uid,
-            uidvalidity,
-            source: message.source,
-            envelope: message.envelope,
-            internalDate: message.internalDate,
-            size: message.size,
-            flags: Array.isArray(message.flags) ? message.flags : [],
-          });
-        }, {
-          accountId: this.account.account_id,
-          uid,
-        });
+          },
+        );
       }
     } finally {
       lock.release();
@@ -1008,7 +1139,9 @@ class AccountWorker {
 
     const maxBytes = this.config.MAX_MESSAGE_SIZE_MB * 1024 * 1024;
     if (source.size && source.size > maxBytes) {
-      throw new Error(`Message exceeds MAX_MESSAGE_SIZE_MB (${source.size} bytes > ${maxBytes})`);
+      throw new Error(
+        `Message exceeds MAX_MESSAGE_SIZE_MB (${source.size} bytes > ${maxBytes})`,
+      );
     }
 
     const parsed = await simpleParser(source.source, {
@@ -1023,54 +1156,57 @@ class AccountWorker {
       parsed,
     });
 
-    await this.deliveryQueue.push(async () => {
-      const result = await this.webhookClient.deliverWithRetry({
-        url: this.account.webhook_to_send_data,
-        payload,
-        idempotencyKey: dedupeKey,
-        accountId: this.account.account_id,
-      });
-
-      if (result.success) {
-        this.dedupeStore.markProcessed({
-          dedupeKey,
+    await this.deliveryQueue.push(
+      async () => {
+        const result = await this.webhookClient.deliverWithRetry({
+          url: this.account.webhook_to_send_data,
+          payload,
+          idempotencyKey: dedupeKey,
           accountId: this.account.account_id,
-          uid: source.uid,
-          uidvalidity: source.uidvalidity,
         });
-        this.lastDeliverySuccessAt = nowIso();
-        this.consecutiveDeliveryFailures = 0;
-        this.metrics.deliveredCount += 1;
-        this.logger.info('Webhook delivered successfully', {
+
+        if (result.success) {
+          this.dedupeStore.markProcessed({
+            dedupeKey,
+            accountId: this.account.account_id,
+            uid: source.uid,
+            uidvalidity: source.uidvalidity,
+          });
+          this.lastDeliverySuccessAt = nowIso();
+          this.consecutiveDeliveryFailures = 0;
+          this.metrics.deliveredCount += 1;
+          this.logger.info("Webhook delivered successfully", {
+            accountId: this.account.account_id,
+            dedupeKey,
+            url: this.account.webhook_to_send_data,
+            attempts: result.attempts,
+          });
+          return;
+        }
+
+        this.consecutiveDeliveryFailures += 1;
+        this.metrics.deliveryFailureCount += 1;
+        this.logger.error("Webhook delivery failed after retries", {
           accountId: this.account.account_id,
           dedupeKey,
           url: this.account.webhook_to_send_data,
-          attempts: result.attempts,
+          result,
         });
-        return;
-      }
 
-      this.consecutiveDeliveryFailures += 1;
-      this.metrics.deliveryFailureCount += 1;
-      this.logger.error('Webhook delivery failed after retries', {
+        await this.failureRouter.handleFailure({
+          account: this.account,
+          dedupeKey,
+          originalPayload: payload,
+          deliveryResult: result,
+          targetWebhook: this.account.webhook_to_send_data,
+        });
+      },
+      {
         accountId: this.account.account_id,
+        uid: source.uid,
         dedupeKey,
-        url: this.account.webhook_to_send_data,
-        result,
-      });
-
-      await this.failureRouter.handleFailure({
-        account: this.account,
-        dedupeKey,
-        originalPayload: payload,
-        deliveryResult: result,
-        targetWebhook: this.account.webhook_to_send_data,
-      });
-    }, {
-      accountId: this.account.account_id,
-      uid: source.uid,
-      dedupeKey,
-    });
+      },
+    );
   }
 }
 
@@ -1079,7 +1215,16 @@ class AccountWorker {
 // -----------------------------
 
 class ConnectionManager {
-  constructor({ config, logger, parseQueue, deliveryQueue, dedupeStore, failureRouter, webhookClient, metrics }) {
+  constructor({
+    config,
+    logger,
+    parseQueue,
+    deliveryQueue,
+    dedupeStore,
+    failureRouter,
+    webhookClient,
+    metrics,
+  }) {
     this.config = config;
     this.logger = logger;
     this.parseQueue = parseQueue;
@@ -1089,11 +1234,15 @@ class ConnectionManager {
     this.webhookClient = webhookClient;
     this.metrics = metrics;
     this.workers = new Map();
-    this.reconnectSemaphore = new Semaphore(this.config.MAX_CONCURRENT_RECONNECTS);
+    this.reconnectSemaphore = new Semaphore(
+      this.config.MAX_CONCURRENT_RECONNECTS,
+    );
   }
 
   getStatuses() {
-    return Array.from(this.workers.values()).map((worker) => worker.getStatus());
+    return Array.from(this.workers.values()).map((worker) =>
+      worker.getStatus(),
+    );
   }
 
   async applyAccounts(accounts) {
@@ -1103,7 +1252,9 @@ class ConnectionManager {
     for (const [accountId, worker] of this.workers.entries()) {
       const next = selectedMap.get(accountId);
       if (!next || JSON.stringify(worker.account) !== JSON.stringify(next)) {
-        this.logger.info('Stopping worker due to account removal or change', { accountId });
+        this.logger.info("Stopping worker due to account removal or change", {
+          accountId,
+        });
         await worker.stop();
         this.workers.delete(accountId);
       }
@@ -1129,10 +1280,17 @@ class ConnectionManager {
       }
     }
 
-    for (let i = 0; i < toStart.length; i += this.config.ACCOUNT_CONNECT_BATCH_SIZE) {
-      const batch = toStart.slice(i, i + this.config.ACCOUNT_CONNECT_BATCH_SIZE);
+    for (
+      let i = 0;
+      i < toStart.length;
+      i += this.config.ACCOUNT_CONNECT_BATCH_SIZE
+    ) {
+      const batch = toStart.slice(
+        i,
+        i + this.config.ACCOUNT_CONNECT_BATCH_SIZE,
+      );
       batch.forEach((worker) => worker.start());
-      this.logger.info('Started connection batch', {
+      this.logger.info("Started connection batch", {
         batchSize: batch.length,
         batchIndex: i / this.config.ACCOUNT_CONNECT_BATCH_SIZE,
       });
@@ -1178,31 +1336,38 @@ async function main() {
   const logger = createLogger(config.LOG_LEVEL);
   const metrics = createMetrics();
 
-  logger.info('Starting application', {
+  logger.info("Starting application", {
     APP_PORT: config.APP_PORT,
     LOG_LEVEL: config.LOG_LEVEL,
-    USE_DB_INSTEAD_OF_ENV_FOR_EMAIL_CONNECTIONS: config.USE_DB_INSTEAD_OF_ENV_FOR_EMAIL_CONNECTIONS,
+    USE_DB_INSTEAD_OF_ENV_FOR_EMAIL_CONNECTIONS:
+      config.USE_DB_INSTEAD_OF_ENV_FOR_EMAIL_CONNECTIONS,
     CONNECT_ALL_IAMP_ACCOUNTS: config.CONNECT_ALL_IAMP_ACCOUNTS,
-    IF_CONNECT_ALL_DISABLE_NUMBER_OF_CONNECTIONS_FOR_IMAP: config.IF_CONNECT_ALL_DISABLE_NUMBER_OF_CONNECTIONS_FOR_IMAP,
+    IF_CONNECT_ALL_DISABLE_NUMBER_OF_CONNECTIONS_FOR_IMAP:
+      config.IF_CONNECT_ALL_DISABLE_NUMBER_OF_CONNECTIONS_FOR_IMAP,
   });
 
   const db = initDb(config.SQLITE_DB_PATH);
   const dedupeStore = new DedupeStore(db);
   const failureStore = new FailureStore(db);
   const parseQueue = new AsyncQueue({
-    name: 'parseQueue',
+    name: "parseQueue",
     concurrency: config.MAX_PARSE_CONCURRENCY,
     maxSize: config.INTERNAL_QUEUE_MAX_SIZE,
     logger,
   });
   const deliveryQueue = new AsyncQueue({
-    name: 'deliveryQueue',
+    name: "deliveryQueue",
     concurrency: config.MAX_DELIVERY_CONCURRENCY,
     maxSize: config.INTERNAL_QUEUE_MAX_SIZE,
     logger,
   });
   const webhookClient = new WebhookClient(config, logger);
-  const failureRouter = new FailureRouter({ config, webhookClient, failureStore, logger });
+  const failureRouter = new FailureRouter({
+    config,
+    webhookClient,
+    failureStore,
+    logger,
+  });
 
   const accountSource = config.USE_DB_INSTEAD_OF_ENV_FOR_EMAIL_CONNECTIONS
     ? new SqliteAccountSource(db)
@@ -1219,13 +1384,15 @@ async function main() {
     metrics,
   });
 
-  async function reloadAccounts(reason = 'manual') {
+  async function reloadAccounts(reason = "manual") {
     const allAccounts = accountSource.loadAccounts();
     ensureUniqueAccounts(allAccounts);
     const selected = selectAccounts(allAccounts, config);
-    logger.info('Reloading accounts', {
+    logger.info("Reloading accounts", {
       reason,
-      source: config.USE_DB_INSTEAD_OF_ENV_FOR_EMAIL_CONNECTIONS ? 'sqlite' : 'env',
+      source: config.USE_DB_INSTEAD_OF_ENV_FOR_EMAIL_CONNECTIONS
+        ? "sqlite"
+        : "env",
       totalAccounts: allAccounts.length,
       selectedAccounts: selected.length,
     });
@@ -1233,30 +1400,30 @@ async function main() {
     metrics.dbReloadCount += 1;
   }
 
-  await reloadAccounts('startup');
+  await reloadAccounts("startup");
 
   let dbPollTimer = null;
   if (config.USE_DB_INSTEAD_OF_ENV_FOR_EMAIL_CONNECTIONS) {
     dbPollTimer = setInterval(() => {
-      reloadAccounts('db_poll').catch((error) => {
-        logger.error('DB poll reload failed', { error: serializeError(error) });
+      reloadAccounts("db_poll").catch((error) => {
+        logger.error("DB poll reload failed", { error: serializeError(error) });
       });
     }, config.DB_POLL_INTERVAL_MS);
   }
 
   const app = express();
-  app.use(express.json({ limit: '5mb' }));
+  app.use(express.json({ limit: "5mb" }));
 
   function authGuard(req, res, next) {
     if (!config.HEALTH_AUTH_TOKEN) return next();
-    const token = req.header('x-auth-token');
+    const token = req.header("x-auth-token");
     if (token !== config.HEALTH_AUTH_TOKEN) {
-      return res.status(401).json({ ok: false, error: 'Unauthorized' });
+      return res.status(401).json({ ok: false, error: "Unauthorized" });
     }
     return next();
   }
 
-  app.get('/health', authGuard, (req, res) => {
+  app.get("/health", authGuard, (req, res) => {
     res.json({
       ok: true,
       startedAt: metrics.startedAt,
@@ -1279,42 +1446,49 @@ async function main() {
     });
   });
 
-  app.get('/status', authGuard, (req, res) => {
+  app.get("/status", authGuard, (req, res) => {
     res.json({
       ok: true,
-      source: config.USE_DB_INSTEAD_OF_ENV_FOR_EMAIL_CONNECTIONS ? 'sqlite' : 'env',
+      source: config.USE_DB_INSTEAD_OF_ENV_FOR_EMAIL_CONNECTIONS
+        ? "sqlite"
+        : "env",
       connectAll: config.CONNECT_ALL_IAMP_ACCOUNTS,
-      limitedConnectionsWhenDisabled: config.IF_CONNECT_ALL_DISABLE_NUMBER_OF_CONNECTIONS_FOR_IMAP,
+      limitedConnectionsWhenDisabled:
+        config.IF_CONNECT_ALL_DISABLE_NUMBER_OF_CONNECTIONS_FOR_IMAP,
       workers: connectionManager.getStatuses(),
     });
   });
 
-  app.post('/admin/reload', authGuard, async (req, res) => {
+  app.post("/admin/reload", authGuard, async (req, res) => {
     try {
-      await reloadAccounts('admin_reload');
+      await reloadAccounts("admin_reload");
       res.json({ ok: true });
     } catch (error) {
-      logger.error('Admin reload failed', { error: serializeError(error) });
+      logger.error("Admin reload failed", { error: serializeError(error) });
       res.status(500).json({ ok: false, error: error.message });
     }
   });
 
-  app.get('/admin/failures', authGuard, (req, res) => {
+  app.get("/admin/failures", authGuard, (req, res) => {
     const limit = Math.min(toInt(req.query.limit, 50, 1, 500), 500);
-    const rows = db.prepare(`
+    const rows = db
+      .prepare(
+        `
       SELECT * FROM delivery_failures
       ORDER BY id DESC
       LIMIT ?
-    `).all(limit);
+    `,
+      )
+      .all(limit);
     res.json({ ok: true, rows });
   });
 
   const server = app.listen(config.APP_PORT, () => {
-    logger.info('HTTP server started', { port: config.APP_PORT });
+    logger.info("HTTP server started", { port: config.APP_PORT });
   });
 
   async function shutdown(signal) {
-    logger.warn('Shutdown requested', { signal });
+    logger.warn("Shutdown requested", { signal });
     try {
       if (dbPollTimer) clearInterval(dbPollTimer);
       await connectionManager.stopAll();
@@ -1323,27 +1497,29 @@ async function main() {
       await parseQueue.waitForIdle(15000);
       await deliveryQueue.waitForIdle(15000);
       server.close(() => {
-        logger.info('HTTP server closed');
+        logger.info("HTTP server closed");
       });
       accountSource.close?.();
       db.close();
       process.exit(0);
     } catch (error) {
-      logger.error('Error during shutdown', { error: serializeError(error) });
+      logger.error("Error during shutdown", { error: serializeError(error) });
       process.exit(1);
     }
   }
 
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on("SIGINT", () => shutdown("SIGINT"));
+  process.on("SIGTERM", () => shutdown("SIGTERM"));
 }
 
 main().catch((error) => {
-  console.error(JSON.stringify({
-    ts: nowIso(),
-    level: 'error',
-    message: 'Fatal startup error',
-    meta: serializeError(error),
-  }));
+  console.error(
+    JSON.stringify({
+      ts: nowIso(),
+      level: "error",
+      message: "Fatal startup error",
+      meta: serializeError(error),
+    }),
+  );
   process.exit(1);
 });
