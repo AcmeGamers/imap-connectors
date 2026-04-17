@@ -12,6 +12,9 @@ if (!raw) {
 function tryFix(str) {
   let s = str.trim();
 
+  // Strip markdown link syntax [text](url) -> url
+  s = s.replace(/\[([^\]]*)\]\(([^)]*)\)/g, "$2");
+
   // Replace smart/curly quotes with straight quotes
   s = s.replace(/[\u2018\u2019]/g, "'").replace(/[\u201C\u201D]/g, '"');
 

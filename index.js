@@ -271,7 +271,9 @@ function normalizeAccount(input) {
       typeof input.secure === "boolean"
         ? input.secure
         : toBool(input.secure, true),
-    webhook_to_send_data: String(input.webhook_to_send_data || "").trim(),
+    webhook_to_send_data: Array.isArray(input.webhook_to_send_data)
+      ? input.webhook_to_send_data.map((u) => String(u).trim()).filter(Boolean)
+      : [String(input.webhook_to_send_data || "").trim()].filter(Boolean),
     failure_webhook_url: String(input.failure_webhook_url || "").trim(),
     mailbox: String(input.mailbox || "INBOX").trim() || "INBOX",
     is_active:
@@ -293,13 +295,17 @@ function normalizeAccount(input) {
     throw new Error(`host is required for account ${normalized.account_id}`);
   if (!Number.isInteger(normalized.port) || normalized.port <= 0)
     throw new Error(`Invalid port for account ${normalized.account_id}`);
-  if (
-    !normalized.webhook_to_send_data ||
-    !isHttpsUrl(normalized.webhook_to_send_data)
-  ) {
+  if (!normalized.webhook_to_send_data.length) {
     throw new Error(
-      `Invalid webhook_to_send_data for account ${normalized.account_id}`,
+      `webhook_to_send_data is required for account ${normalized.account_id}`,
     );
+  }
+  for (const url of normalized.webhook_to_send_data) {
+    if (!isHttpsUrl(url)) {
+      throw new Error(
+        `Invalid webhook_to_send_data URL "${url}" for account ${normalized.account_id}`,
+      );
+    }
   }
   if (
     normalized.failure_webhook_url &&
@@ -919,6 +925,7 @@ class AccountWorker {
     this.reconnectAttempt = 0;
     this.state = "INIT";
     this.uidvalidity = null;
+    this.lastKnownUidNext = null;
     this.lastSuccessfulConnectAt = null;
     this.lastMailboxEventAt = null;
     this.lastDeliverySuccessAt = null;
@@ -1011,6 +1018,7 @@ class AccountWorker {
         user: this.account.email,
         pass: this.account.password,
       },
+      tls: { rejectUnauthorized: false },
       logger: false,
     });
 
@@ -1053,9 +1061,26 @@ class AccountWorker {
         status: existing,
       });
 
+      // Catch up on messages that arrived while disconnected
+      // Use enqueueMessages directly — we already hold the mailbox lock
+      if (this.lastKnownUidNext && existing.uidNext > this.lastKnownUidNext) {
+        this.logger.info("Catching up on missed messages", {
+          accountId: this.account.account_id,
+          from: this.lastKnownUidNext,
+          to: existing.uidNext - 1,
+        });
+        await this.#enqueueMessages(`${this.lastKnownUidNext}:*`, true);
+      }
+      this.lastKnownUidNext = existing.uidNext;
+
       this.client.on("exists", async (info) => {
         try {
           this.lastMailboxEventAt = nowIso();
+          this.logger.info("New mail event received", {
+            accountId: this.account.account_id,
+            email: this.account.email,
+            exists: info,
+          });
           await this.#handleExistsEvent(info);
         } catch (error) {
           this.logger.error("Error handling exists event", {
@@ -1084,50 +1109,57 @@ class AccountWorker {
   }
 
   async #handleExistsEvent() {
-    const lock = await this.client.getMailboxLock(this.account.mailbox, {
-      readOnly: true,
-    });
-    try {
-      const uidRangeEnd = this.client.mailbox.exists || 0;
-      if (!uidRangeEnd) return;
+    if (!this.client) return;
+    const uidRangeEnd = this.client.mailbox?.exists || 0;
+    if (!uidRangeEnd) return;
+    // Mailbox already selected (we're inside the IDLE event), no lock needed
+    await this.#enqueueMessages(`${Math.max(1, uidRangeEnd - 10)}:*`, false);
+  }
 
-      for await (const message of this.client.fetch(
-        `${Math.max(1, uidRangeEnd - 10)}:*`,
-        {
-          uid: true,
-          envelope: true,
-          internalDate: true,
-          size: true,
-          flags: true,
-          source: true,
-        },
-        { uid: false },
-      )) {
-        const uid = message.uid;
-        const uidvalidity = this.uidvalidity || this.client.mailbox.uidValidity;
-        const dedupeKey = `${this.account.account_id}:${uidvalidity}:${uid}`;
-        if (this.dedupeStore.has(dedupeKey)) continue;
+  // useUid=true for UID ranges (catch-up before IDLE), false for sequence ranges (exists event).
+  // In both cases the mailbox is already selected — no extra lock needed.
+  async #enqueueMessages(range, useUid) {
+    if (!this.client) return;
+    for await (const message of this.client.fetch(
+      range,
+      {
+        uid: true,
+        envelope: true,
+        internalDate: true,
+        size: true,
+        flags: true,
+        source: true,
+      },
+      { uid: useUid },
+    )) {
+      const uid = message.uid;
+      const uidvalidity = this.uidvalidity || this.client.mailbox.uidValidity;
+      const dedupeKey = `${this.account.account_id}:${uidvalidity}:${uid}`;
+      if (this.dedupeStore.has(dedupeKey)) continue;
 
-        await this.parseQueue.push(
-          async () => {
-            await this.#processMessage({
-              uid,
-              uidvalidity,
-              source: message.source,
-              envelope: message.envelope,
-              internalDate: message.internalDate,
-              size: message.size,
-              flags: Array.isArray(message.flags) ? message.flags : [],
-            });
-          },
-          {
-            accountId: this.account.account_id,
+      const capturedSource = message.source;
+      this.logger.info("Queuing message for processing", {
+        accountId: this.account.account_id,
+        uid,
+        dedupeKey,
+      });
+      await this.parseQueue.push(
+        async () => {
+          await this.#processMessage({
             uid,
-          },
-        );
-      }
-    } finally {
-      lock.release();
+            uidvalidity,
+            source: capturedSource,
+            envelope: message.envelope,
+            internalDate: message.internalDate,
+            size: message.size,
+            flags: Array.isArray(message.flags) ? message.flags : [],
+          });
+        },
+        {
+          accountId: this.account.account_id,
+          uid,
+        },
+      );
     }
   }
 
@@ -1158,14 +1190,50 @@ class AccountWorker {
 
     await this.deliveryQueue.push(
       async () => {
-        const result = await this.webhookClient.deliverWithRetry({
-          url: this.account.webhook_to_send_data,
-          payload,
-          idempotencyKey: dedupeKey,
-          accountId: this.account.account_id,
-        });
+        const endpoints = this.account.webhook_to_send_data;
+        const results = await Promise.all(
+          endpoints.map((url) =>
+            this.webhookClient.deliverWithRetry({
+              url,
+              payload,
+              idempotencyKey: `${dedupeKey}:${url}`,
+              accountId: this.account.account_id,
+            }),
+          ),
+        );
 
-        if (result.success) {
+        let anyFailure = false;
+        for (let i = 0; i < endpoints.length; i++) {
+          const url = endpoints[i];
+          const result = results[i];
+          if (result.success) {
+            this.metrics.deliveredCount += 1;
+            this.logger.info("Webhook delivered successfully", {
+              accountId: this.account.account_id,
+              dedupeKey,
+              url,
+              attempts: result.attempts,
+            });
+          } else {
+            anyFailure = true;
+            this.metrics.deliveryFailureCount += 1;
+            this.logger.error("Webhook delivery failed after retries", {
+              accountId: this.account.account_id,
+              dedupeKey,
+              url,
+              result,
+            });
+            await this.failureRouter.handleFailure({
+              account: this.account,
+              dedupeKey,
+              originalPayload: payload,
+              deliveryResult: result,
+              targetWebhook: url,
+            });
+          }
+        }
+
+        if (!anyFailure) {
           this.dedupeStore.markProcessed({
             dedupeKey,
             accountId: this.account.account_id,
@@ -1174,32 +1242,9 @@ class AccountWorker {
           });
           this.lastDeliverySuccessAt = nowIso();
           this.consecutiveDeliveryFailures = 0;
-          this.metrics.deliveredCount += 1;
-          this.logger.info("Webhook delivered successfully", {
-            accountId: this.account.account_id,
-            dedupeKey,
-            url: this.account.webhook_to_send_data,
-            attempts: result.attempts,
-          });
-          return;
+        } else {
+          this.consecutiveDeliveryFailures += 1;
         }
-
-        this.consecutiveDeliveryFailures += 1;
-        this.metrics.deliveryFailureCount += 1;
-        this.logger.error("Webhook delivery failed after retries", {
-          accountId: this.account.account_id,
-          dedupeKey,
-          url: this.account.webhook_to_send_data,
-          result,
-        });
-
-        await this.failureRouter.handleFailure({
-          account: this.account,
-          dedupeKey,
-          originalPayload: payload,
-          deliveryResult: result,
-          targetWebhook: this.account.webhook_to_send_data,
-        });
       },
       {
         accountId: this.account.account_id,
@@ -1489,6 +1534,7 @@ async function main() {
 
   async function shutdown(signal) {
     logger.warn("Shutdown requested", { signal });
+    setTimeout(() => { process.exit(1); }, 5000).unref();
     try {
       if (dbPollTimer) clearInterval(dbPollTimer);
       await connectionManager.stopAll();
