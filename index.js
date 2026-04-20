@@ -610,6 +610,52 @@ class AsyncQueue {
 // Webhook delivery
 // -----------------------------
 
+function formatForDiscord(payload) {
+  if (payload.type === "delivery_failure") {
+    const orig = payload.original_event?.message || {};
+    const subject = orig.subject || "(no subject)";
+    const errorMsg = payload.final_error?.message || payload.final_error?.status || "unknown error";
+    return {
+      embeds: [{
+        title: `Delivery Failed: ${subject.slice(0, 200)}`,
+        color: 0xED4245,
+        fields: [
+          { name: "Account", value: (payload.account?.email || "—").slice(0, 256), inline: true },
+          { name: "Failed URL", value: (payload.attempted_target_webhook || "—").slice(0, 256), inline: false },
+          { name: "Error", value: String(errorMsg).slice(0, 256), inline: false },
+          { name: "Attempts", value: String(payload.retry_count || "—"), inline: true },
+        ],
+        timestamp: payload.final_attempt_at,
+      }],
+    };
+  }
+
+  const msg = payload.message || {};
+  const from = Array.isArray(msg.from) && msg.from.length
+    ? msg.from.map((a) => a.address || a.name || String(a)).join(", ")
+    : (msg.from?.address || msg.from?.text || "unknown");
+  const to = Array.isArray(msg.to) && msg.to.length
+    ? msg.to.map((a) => a.address || a.name || String(a)).join(", ")
+    : (msg.to?.address || msg.to?.text || "");
+  const subject = msg.subject || "(no subject)";
+  const body = (msg.text || "").slice(0, 1000) || "(no body)";
+
+  return {
+    embeds: [{
+      title: subject.slice(0, 256),
+      description: body,
+      color: 0x5865F2,
+      fields: [
+        { name: "From", value: from.slice(0, 256) || "—", inline: true },
+        ...(to ? [{ name: "To", value: to.slice(0, 256), inline: true }] : []),
+        { name: "Account", value: (payload.account?.email || "—").slice(0, 256), inline: true },
+      ],
+      timestamp: msg.date || msg.internalDate || payload.received_at,
+      footer: { text: `UID ${msg.uid} · ${payload.account?.mailbox || "INBOX"}` },
+    }],
+  };
+}
+
 class WebhookClient {
   constructor(config, logger) {
     this.config = config;
@@ -623,7 +669,8 @@ class WebhookClient {
       this.config.WEBHOOK_TIMEOUT_MS,
     );
 
-    const body = JSON.stringify(payload);
+    const outPayload = url.includes("discord.com/api/webhooks") ? formatForDiscord(payload) : payload;
+    const body = JSON.stringify(outPayload, (_k, v) => typeof v === "bigint" ? v.toString() : v);
     const finalHeaders = {
       "content-type": "application/json",
       ...headers,
@@ -1116,20 +1163,13 @@ class AccountWorker {
     await this.#enqueueMessages(`${Math.max(1, uidRangeEnd - 10)}:*`, false);
   }
 
-  // useUid=true for UID ranges (catch-up before IDLE), false for sequence ranges (exists event).
-  // In both cases the mailbox is already selected — no extra lock needed.
+  // Lightweight discovery — no source download so the IDLE connection is never stressed.
+  // useUid=true for UID ranges (catch-up), false for sequence ranges (exists event).
   async #enqueueMessages(range, useUid) {
     if (!this.client) return;
     for await (const message of this.client.fetch(
       range,
-      {
-        uid: true,
-        envelope: true,
-        internalDate: true,
-        size: true,
-        flags: true,
-        source: true,
-      },
+      { uid: true, envelope: true, internalDate: true, size: true, flags: true },
       { uid: useUid },
     )) {
       const uid = message.uid;
@@ -1137,30 +1177,51 @@ class AccountWorker {
       const dedupeKey = `${this.account.account_id}:${uidvalidity}:${uid}`;
       if (this.dedupeStore.has(dedupeKey)) continue;
 
-      const capturedSource = message.source;
+      const meta = {
+        uid,
+        uidvalidity,
+        envelope: message.envelope,
+        internalDate: message.internalDate,
+        size: message.size,
+        flags: Array.isArray(message.flags) ? message.flags : [],
+      };
+
       this.logger.info("Queuing message for processing", {
         accountId: this.account.account_id,
         uid,
         dedupeKey,
       });
+
       await this.parseQueue.push(
-        async () => {
-          await this.#processMessage({
-            uid,
-            uidvalidity,
-            source: capturedSource,
-            envelope: message.envelope,
-            internalDate: message.internalDate,
-            size: message.size,
-            flags: Array.isArray(message.flags) ? message.flags : [],
-          });
-        },
-        {
-          accountId: this.account.account_id,
-          uid,
-        },
+        async () => { await this.#processMessage(meta); },
+        { accountId: this.account.account_id, uid },
       );
     }
+  }
+
+  // Opens a dedicated short-lived IMAP connection to download the raw source.
+  // Keeps the IDLE connection untouched — Hostinger drops BODY[] on the IDLE connection.
+  async #fetchSource(uid) {
+    const fetchClient = new ImapFlow({
+      host: this.account.host,
+      port: this.account.port,
+      secure: this.account.secure,
+      auth: { user: this.account.email, pass: this.account.password },
+      tls: { rejectUnauthorized: false },
+      logger: false,
+    });
+    await fetchClient.connect();
+    let rawSource;
+    const lock = await fetchClient.getMailboxLock(this.account.mailbox, { readOnly: true });
+    try {
+      for await (const msg of fetchClient.fetch(String(uid), { source: true }, { uid: true })) {
+        rawSource = msg.source;
+      }
+    } finally {
+      lock.release();
+      await fetchClient.logout().catch(() => {});
+    }
+    return rawSource;
   }
 
   async #processMessage(source) {
@@ -1176,7 +1237,12 @@ class AccountWorker {
       );
     }
 
-    const parsed = await simpleParser(source.source, {
+    const rawSource = source.source ?? await this.#fetchSource(source.uid);
+    if (!rawSource) {
+      throw new Error(`Failed to fetch raw source for UID ${source.uid}`);
+    }
+
+    const parsed = await simpleParser(rawSource, {
       skipImageLinks: true,
       skipHtmlToText: false,
       maxHtmlLengthToParse: maxBytes,
@@ -1233,13 +1299,13 @@ class AccountWorker {
           }
         }
 
+        this.dedupeStore.markProcessed({
+          dedupeKey,
+          accountId: this.account.account_id,
+          uid: source.uid,
+          uidvalidity: source.uidvalidity,
+        });
         if (!anyFailure) {
-          this.dedupeStore.markProcessed({
-            dedupeKey,
-            accountId: this.account.account_id,
-            uid: source.uid,
-            uidvalidity: source.uidvalidity,
-          });
           this.lastDeliverySuccessAt = nowIso();
           this.consecutiveDeliveryFailures = 0;
         } else {
@@ -1526,6 +1592,11 @@ async function main() {
       )
       .all(limit);
     res.json({ ok: true, rows });
+  });
+
+  app.post("/admin/shutdown", authGuard, (_req, res) => {
+    res.json({ ok: true, message: "Shutdown initiated" });
+    setImmediate(() => shutdown("HTTP /admin/shutdown"));
   });
 
   const server = app.listen(config.APP_PORT, () => {
